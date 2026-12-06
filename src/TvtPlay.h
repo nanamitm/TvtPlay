@@ -143,6 +143,8 @@ private:
     // TS送信
     HANDLE m_hThread, m_hThreadEvent;
     DWORD m_threadID;
+    // Open()ごとに増える。送信スレッドからの終端通知が、そのスレッドの開いたファイルに対するものか確かめる
+    DWORD m_openSerial;
     int m_threadPriority;
     CTsSender m_tsSender;
     recursive_mutex_ m_tsInfoLock;
