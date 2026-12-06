@@ -50,6 +50,12 @@ jobs:
           msbuild BonDriver_Pipe_src\BonDriver_Pipe.sln /m /nologo
           /p:Configuration=Release /p:Platform=x64
 
+      # The chapter file watch and ReadUtfFileToEnd(), built standalone with
+      # clang++ from the production sources.
+      - name: Run file utility tests
+        shell: pwsh
+        run: ./tests/run-file-util-tests.ps1
+
       # The MMTS reader and the edit fragment gate, built standalone with
       # clang++. The thumbnail test needs recordings, which CI does not have.
       - name: Run reader tests
