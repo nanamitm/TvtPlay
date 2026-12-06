@@ -188,6 +188,7 @@ CTvtPlay::CTvtPlay()
     , m_hThread(nullptr)
     , m_hThreadEvent(nullptr)
     , m_threadID(0)
+    , m_openSerial(0)
     , m_threadPriority(THREAD_PRIORITY_NORMAL)
     , m_infoPos(0)
     , m_infoDur(0)
@@ -270,6 +271,8 @@ void CTvtPlay::AnalyzeCommandLine(LPCWSTR cmdLine, bool fIgnoreFirst)
     int argc;
     LPTSTR *argv = ::CommandLineToArgvW(cmdLine, &argc);
     if (argv) {
+        // オプションの値として読んだ引数の位置。ファイルパスとはみなさない
+        int lastValueIndex = -1;
         for (int i = fIgnoreFirst; i < argc; ++i) {
             // オプションは複数起動禁止時に無効->有効にすることができる
             if (argv[i][0] == TEXT('/') || argv[i][0] == TEXT('-')) {
@@ -277,7 +280,7 @@ void CTvtPlay::AnalyzeCommandLine(LPCWSTR cmdLine, bool fIgnoreFirst)
                 else if (!_tcsicmp(argv[i] + 1, TEXT("tvtpudp"))) m_fAutoEnUdp = true;
                 else if (!_tcsicmp(argv[i] + 1, TEXT("tvtpipe"))) m_fAutoEnPipe = true;
                 else if (!_tcsicmp(argv[i] + 1, TEXT("tvtpofs")) && i+1 < argc) {
-                    ++i;
+                    lastValueIndex = ++i;
                     if (TEXT('0') <= argv[i][0] && argv[i][0] <= TEXT('9')) {
                         m_specOffset = _tcstol(argv[i], nullptr, 10);
                         size_t n = _tcscspn(argv[i], TEXT("+-"));
@@ -287,7 +290,7 @@ void CTvtPlay::AnalyzeCommandLine(LPCWSTR cmdLine, bool fIgnoreFirst)
                     }
                 }
                 else if (!_tcsicmp(argv[i] + 1, TEXT("tvtpstr")) && i+1 < argc) {
-                    ++i;
+                    lastValueIndex = ++i;
                     int stid = argv[i][0] - (argv[i][0] < TEXT('a') ? TEXT('A') : TEXT('a'));
                     if (0 <= stid && stid < COMMAND_S_MAX) {
                         m_specStretchID = stid;
@@ -296,13 +299,19 @@ void CTvtPlay::AnalyzeCommandLine(LPCWSTR cmdLine, bool fIgnoreFirst)
             }
         }
 
-        if (argc >= 1 + fIgnoreFirst && argv[argc-1][0] != TEXT('/') && argv[argc-1][0] != TEXT('-')) {
-            bool fSpec = m_fIgnoreExt;
-            if (!m_fIgnoreExt) {
-                if (CPlaylist::IsPlayListFile(argv[argc-1]) || CPlaylist::IsMediaFile(argv[argc-1])) {
-                    m_fForceEnable = true;
-                    fSpec = true;
-                }
+        if (argc >= 1 + fIgnoreFirst && argc - 1 != lastValueIndex &&
+            argv[argc-1][0] != TEXT('/') && argv[argc-1][0] != TEXT('-'))
+        {
+            bool fSpec = false;
+            if (CPlaylist::IsPlayListFile(argv[argc-1]) || CPlaylist::IsMediaFile(argv[argc-1])) {
+                if (!m_fIgnoreExt) m_fForceEnable = true;
+                fSpec = true;
+            }
+            else if (m_fIgnoreExt) {
+                // 拡張子を問わないときは、TVTest本体のオプションの値(/d BonDriver_Pipe.dllなど)を
+                // ファイルと取り違えないよう、実在するファイルに限る。/tvtplayは起動中ずっと有効なので、
+                // 取り違えると後からの起動で再生中のファイルが閉じられてしまう
+                fSpec = ::PathFileExists(argv[argc-1]) && !::PathIsDirectory(argv[argc-1]);
             }
             if (fSpec) {
                 _tcsncpy_s(m_szSpecFileName, argv[argc-1], _TRUNCATE);
@@ -1720,6 +1729,8 @@ bool CTvtPlay::Open(LPCTSTR fileName, int offset, int stretchID)
         m_tsSender.Close();
         return false;
     }
+    // 送信スレッドは起動時にこの値を控え、終端通知に添える
+    ++m_openSerial;
     m_hThread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, TsSenderThread, this, 0, nullptr));
     if (!m_hThread) {
         ::CloseHandle(m_hThreadEvent);
@@ -2683,6 +2694,8 @@ LRESULT CALLBACK CTvtPlay::FrameWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, 
         pThis->m_pApp->StatusItemNotify(1, TVTest::STATUS_ITEM_NOTIFY_REDRAW);
         return 0;
     case WM_QUERY_CLOSE_NEXT:
+        // 送信スレッドは処理を待たずに同じ通知を繰り返す。すでに閉じたファイルや、そのあと開いた別のファイルへの通知は無視する
+        if (static_cast<DWORD>(wParam) != pThis->m_openSerial || !pThis->IsOpen()) return 0;
         pThis->Close();
         if (pThis->m_playlist.Next(pThis->IsAllRepeat()))
             pThis->OpenCurrent();
@@ -2690,6 +2703,7 @@ LRESULT CALLBACK CTvtPlay::FrameWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, 
             pThis->m_pApp->Close();
         return 0;
     case WM_QUERY_SEEK_BGN:
+        if (static_cast<DWORD>(wParam) != pThis->m_openSerial || !pThis->IsOpen()) return 0;
         pThis->SeekToBegin();
         return 0;
     case WM_QUERY_RESET:
@@ -2832,6 +2846,7 @@ unsigned int __stdcall CTvtPlay::TsSenderThread(LPVOID pParam)
     }
     pThis->m_tsSender.SetupQpc();
     pThis->m_threadID = ::GetCurrentThreadId();
+    const DWORD openSerial = pThis->m_openSerial;
 
     for (;;) {
         BOOL rv = ::PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE);
@@ -3002,9 +3017,10 @@ unsigned int __stdcall CTvtPlay::TsSenderThread(LPVOID pParam)
             if (!rvSend) {
                 if (pThis->m_tsSender.IsFixed()) {
                     ::Sleep(pThis->m_supposedDispDelay + 300);
+                    // メインスレッドが処理するまで繰り返し送られるので、受け手は古い通知を捨てられるようにopenSerialを添える
                     ::PostMessage(pThis->m_hwndFrame,
                                   pThis->m_fSingleRepeat ? WM_QUERY_SEEK_BGN : WM_QUERY_CLOSE_NEXT,
-                                  0, 0);
+                                  openSerial, 0);
                 }
                 ::Sleep(100);
             }
