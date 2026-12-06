@@ -597,14 +597,15 @@ bool CReadOnlyMmtsFile::AdvanceEditSegment()
 
 bool CReadOnlyMmtsFile::FillOutput()
 {
-    std::vector<BYTE> input(INPUT_CHUNK_SIZE);
     while (!m_eof && m_outputOffset == m_output.size()) {
         // Switch only after the previous segment's output has been consumed.
         if (m_editCurrentSegment >= 0 && m_converter->IsEditSegmentComplete()) {
             if (!AdvanceEditSegment()) return false;
             if (m_eof) break;
         }
-        const int read = m_input.Read(input.data(), static_cast<int>(input.size()));
+        // Reached only once the converted output is used up; allocate on first use.
+        if (m_inputBuffer.empty()) m_inputBuffer.resize(INPUT_CHUNK_SIZE);
+        const int read = m_input.Read(m_inputBuffer.data(), static_cast<int>(m_inputBuffer.size()));
         if (read < 0) return false;
         if (read == 0) {
             if (m_editCurrentSegment >= 0) {
@@ -614,7 +615,7 @@ bool CReadOnlyMmtsFile::FillOutput()
             m_eof = true;
             break;
         }
-        m_converter->Push(input.data(), static_cast<size_t>(read));
+        m_converter->Push(m_inputBuffer.data(), static_cast<size_t>(read));
         auto output = m_converter->TakeOutput();
         if (!output.empty()) {
             const size_t keep = (std::min)(m_rewindSize, m_output.size());

@@ -760,6 +760,10 @@ bool CReadOnlyMpeg4File::ReadSampleTable(std::pair<int64_t, int64_t> trak, std::
     if (ArrayToDWORD(&buf[0]) != 0 || stscNum != (buf.size() - 8) / 12) {
         return false;
     }
+    int64_t fileSize;
+    if (my_fseek(m_fp.get(), 0, SEEK_END) != 0 || (fileSize = my_ftell(m_fp.get())) < 0) {
+        return false;
+    }
     for (size_t i = 0; i < stscNum; ++i) {
         uint32_t currChunk = ArrayToDWORD(&buf[8 + 12 * i]) - 1;
         uint32_t sampleNum = ArrayToDWORD(&buf[12 + 12 * i]);
@@ -768,21 +772,24 @@ bool CReadOnlyMpeg4File::ReadSampleTable(std::pair<int64_t, int64_t> trak, std::
             return false;
         }
         for (size_t j = currChunk; j < nextChunk && j < stco.size() && stso.size() < stsz.size(); ++j) {
+            // チャンク位置がファイル内にあれば、以降の加算(最大でサンプル数x32bit)は溢れない
+            if (stco[j] < 0 || stco[j] > fileSize) {
+                return false;
+            }
             stso.push_back(stco[j]);
             for (size_t k = 1; k < sampleNum && stso.size() < stsz.size(); ++k) {
                 stso.push_back(stso.back() + stsz[stso.size() - 1]);
             }
         }
     }
-    int64_t fileSize;
-    if (stso.size() != stsz.size() || my_fseek(m_fp.get(), 0, SEEK_END) != 0 || (fileSize = my_ftell(m_fp.get())) < 0) {
+    if (stso.size() != stsz.size()) {
         return false;
     }
     // サンプルの総和や範囲がファイルサイズを超えていないかチェック
     int64_t sum = 0;
     for (size_t i = 0; i < stso.size(); ++i) {
         sum += stsz[i];
-        if (sum > fileSize || stso[i] + stsz[i] > fileSize) {
+        if (sum > fileSize || stso[i] > fileSize - static_cast<int64_t>(stsz[i])) {
             return false;
         }
     }
