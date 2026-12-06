@@ -46,6 +46,10 @@ jobs:
           /p:Configuration=Release /p:Platform=x64
 
       # The same tests as build.yml, so a tag is never released untested.
+      - name: Run file utility tests
+        shell: pwsh
+        run: ./tests/run-file-util-tests.ps1
+
       - name: Run reader tests
         shell: pwsh
         run: ./tests/run-mmts-reader.ps1
