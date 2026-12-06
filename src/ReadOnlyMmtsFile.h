@@ -47,6 +47,8 @@ private:
     CReadOnlyLocalFile m_input;
     std::unique_ptr<Mmt4kConverter> m_converter;
     std::vector<BYTE> m_output;
+    // Input chunk for FillOutput(), kept so Read() does not reallocate it.
+    std::vector<BYTE> m_inputBuffer;
     size_t m_outputOffset{};
     size_t m_rewindSize{};
     std::vector<MapPoint> m_rapPoints;
