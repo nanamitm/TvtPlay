@@ -221,6 +221,12 @@ void CChapterMap::Close()
 {
     m_map.clear();
     if (NeedToSync()) {
+        // 監視要求はm_olとm_bufに書き込むので、取り消して完了を待ってから手放す
+        // (ERROR_NOT_FOUNDはすでに完了していることを示す)
+        if (m_hEvent && (::CancelIoEx(m_hDir, &m_ol) || ::GetLastError() == ERROR_NOT_FOUND)) {
+            DWORD xferred;
+            ::GetOverlappedResult(m_hDir, &m_ol, &xferred, TRUE);
+        }
         ::CloseHandle(m_hDir);
         m_hDir = INVALID_HANDLE_VALUE;
     }
