@@ -13,13 +13,32 @@ CSeekStatusItem::CSeekStatusItem(CStatusView *pStatus, ITvtPlayController *pPlug
     , m_fDrawTot(fDrawTot)
     , m_seekMode(seekMode==1 ? 1 : seekMode==2 ? 2 : 0)
     , m_hoverMsec(-1)
+    , m_hwndApparentDrag(nullptr)
 {
     m_MinWidth = m_Width;
     SetMousePos(-1, -1);
 }
 
+// ドラッグを終えて見かけの再生位置を解除する
+void CSeekStatusItem::EndApparentDrag()
+{
+    m_hwndApparentDrag = nullptr;
+    m_pPlugin->SeekAbsoluteApparently(-1);
+}
+
+// ドラッグ中にキャプチャを失った(Alt+Tabなど)場合、ボタンを離す通知は来ないのでここで解除する
+bool CSeekStatusItem::CancelApparentDragIfCaptureLost()
+{
+    if (m_hwndApparentDrag && ::GetCapture() != m_hwndApparentDrag) {
+        EndApparentDrag();
+        return true;
+    }
+    return false;
+}
+
 void CSeekStatusItem::Draw(HDC hdc, const RECT *pRect)
 {
+    CancelApparentDragIfCaptureLost();
     const CChapterMap &chapter = m_pPlugin->GetChapter();
     const std::map<int, CChapterMap::CHAPTER> &chMap = chapter.Get();
     int dur = m_pPlugin->GetDuration();
@@ -225,6 +244,7 @@ void CSeekStatusItem::OnLButtonDown(int x, int y)
     }
     else if (m_seekMode==1) {
         ::SetCapture(m_pStatus->GetHandle());
+        m_hwndApparentDrag = m_pStatus->GetHandle();
         int pos = ConvUnit(x-(rcc.left-rc.left)-2, dur, rcc.right-rcc.left-4);
         m_pPlugin->SeekAbsoluteApparently(max(pos - 1000, 0));
         m_pStatus->Invalidate();
@@ -240,9 +260,11 @@ void CSeekStatusItem::OnLButtonDown(int x, int y)
 
 void CSeekStatusItem::OnLButtonUp(int x, int y)
 {
-    if (m_seekMode==1 && ::GetCapture()==m_pStatus->GetHandle()) {
-        m_pPlugin->SeekAbsoluteApparently(-1);
-        ProcessSeek(x);
+    if (m_seekMode==1 && m_hwndApparentDrag) {
+        bool fCaptured = ::GetCapture() == m_hwndApparentDrag;
+        EndApparentDrag();
+        // キャプチャを失っていればドラッグはキャンセル扱いとしてシークしない
+        if (fCaptured) ProcessSeek(x);
     }
 }
 
@@ -321,6 +343,9 @@ void CSeekStatusItem::OnMouseMove(int x, int y)
 {
     bool fMoved = m_mousePos.x != x || m_mousePos.y != y;
     SetMousePos(x, y);
+    if (CancelApparentDragIfCaptureLost()) {
+        Update();
+    }
     int msec;
     m_hoverMsec = CalcHoverPosition(&msec) ? msec : -1;
     if (fMoved) {

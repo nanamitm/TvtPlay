@@ -1,5 +1,6 @@
 ﻿#include <Windows.h>
 #include <Wincrypt.h>
+#include <string>
 #include "Util.h"
 
 
@@ -153,17 +154,32 @@ bool WriteUtfFileToEnd(LPCTSTR fileName, DWORD dwShareMode, const WCHAR *pStr)
     bufSize = ::WideCharToMultiByte(CP_UTF8, 0, pStr, -1, reinterpret_cast<LPSTR>(&buf[3]), bufSize, nullptr, nullptr);
     if (bufSize <= 0) return false;
 
-    HANDLE hFile = ::CreateFile(fileName, GENERIC_WRITE, dwShareMode,
+    // 書き込み途中の失敗で元ファイルを失わないよう、一時ファイルに書いてから置き換える
+    std::basic_string<TCHAR> tmpName(fileName);
+    tmpName += TEXT(".tmp");
+    HANDLE hFile = ::CreateFile(tmpName.c_str(), GENERIC_WRITE, dwShareMode,
                                 nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hFile == INVALID_HANDLE_VALUE) return false;
 
+    DWORD size = static_cast<DWORD>(bufSize + 3 - 1);
     DWORD written;
-    if (!::WriteFile(hFile, buf.data(), bufSize + 3 - 1, &written, nullptr)) {
-        ::CloseHandle(hFile);
-        return false;
-    }
+    bool fOK = ::WriteFile(hFile, buf.data(), size, &written, nullptr) && written == size &&
+               ::FlushFileBuffers(hFile);
     ::CloseHandle(hFile);
-    return true;
+
+    if (fOK) {
+        if (::GetFileAttributes(fileName) != INVALID_FILE_ATTRIBUTES) {
+            // 既存ファイルの属性やACLを引き継ぐ
+            fOK = ::ReplaceFile(fileName, tmpName.c_str(), nullptr, REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr, nullptr) != FALSE;
+        }
+        else {
+            fOK = ::MoveFileEx(tmpName.c_str(), fileName, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+        }
+    }
+    if (!fOK) {
+        ::DeleteFile(tmpName.c_str());
+    }
+    return fOK;
 }
 
 
