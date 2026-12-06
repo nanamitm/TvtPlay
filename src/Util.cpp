@@ -91,8 +91,10 @@ std::vector<WCHAR> ReadUtfFileToEnd(LPCTSTR fileName, DWORD dwShareMode, bool fN
     HANDLE hFile = ::CreateFile(fileName, GENERIC_READ, dwShareMode,
                                 nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hFile != INVALID_HANDLE_VALUE) {
-        DWORD size = ::GetFileSize(hFile, nullptr);
-        if (size != INVALID_FILE_SIZE && size < READ_FILE_MAX_SIZE) {
+        // 4GiB以上のファイルを下位32bitの大きさと取り違えないように64bitで調べる
+        LARGE_INTEGER liSize;
+        if (::GetFileSizeEx(hFile, &liSize) && liSize.QuadPart < static_cast<LONGLONG>(READ_FILE_MAX_SIZE)) {
+            DWORD size = static_cast<DWORD>(liSize.QuadPart);
             buf.resize(size + 3);
             DWORD numRead;
             if (size == 0 || ::ReadFile(hFile, buf.data(), size, &numRead, nullptr) && numRead == size) {
