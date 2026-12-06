@@ -19,7 +19,13 @@
     <ClCompile>
       <PreprocessorDefinitions>TSDUCK_STATIC_LIBRARY;TSCORE_STATIC_LIBRARY;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(TSCoreIncludeDirs);$(TSDuckIncludeDirs);$(TSDuckRootDir)bin\include;$(SolutionDir)thirdparty\dantto4k\src;$(SolutionDir)thirdparty\dantto4k\thirdparty\asio\asio\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <AdditionalOptions>/wd4819 /Wv:17 %(AdditionalOptions)</AdditionalOptions>
+      <!-- Read BOM-less sources as UTF-8: dantto4k's and TSDuck's headers are
+           UTF-8, and under the default code page (932) a multibyte comment in
+           such a file can swallow the next line. Files with a BOM keep their
+           own encoding, and narrow literals stay in the execution code page.
+           No warning is silenced, so a BOM-less source that is not valid
+           UTF-8 is reported (C4828). -->
+      <AdditionalOptions>/source-charset:utf-8 /Wv:17 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <AdditionalLibraryDirectories>$(TSDuckStaticLibDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
