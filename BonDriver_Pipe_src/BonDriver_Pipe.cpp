@@ -14,16 +14,28 @@ static LPCTSTR PIPE_NAME = TEXT("\\\\.\\pipe\\BonDriver_Pipe%02u");
 static HINSTANCE g_hModule;
 static IBonDriver *g_pBonThis;
 
+// スレッド用にモジュール参照を1つ増やす
+// スレッドが動いているあいだにDLLがアンロードされないようにする
+static bool AddModuleRef()
+{
+    HMODULE hModule;
+    return ::GetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                               reinterpret_cast<LPCTSTR>(g_hModule), &hModule) != FALSE;
+}
+
 BOOL APIENTRY DllMain(HINSTANCE hModule, DWORD ul_reason_for_call, LPVOID lpReserved)
 {
+    UNREFERENCED_PARAMETER(lpReserved);
+
     switch (ul_reason_for_call) {
     case DLL_PROCESS_ATTACH:
         g_hModule = hModule;
         break;
     case DLL_PROCESS_DETACH:
         if (g_pBonThis) {
+            // ローダーロック中にスレッド終了を待つと停止するので解放しない
+            // (スレッドはモジュール参照を持つので、ここに来るときには終了している)
             ::OutputDebugString(TEXT("BonDriver_Pipe::DllMain(): Driver Is Not Released!\n"));
-            g_pBonThis->Release();
         }
         break;
     }
@@ -227,12 +239,20 @@ const BOOL CBonDriverPipe::SetChannel(const DWORD dwSpace, const DWORD dwChannel
     m_hQuitEvent = ::CreateEvent(NULL, TRUE, FALSE, NULL);
     if (!m_hOnStreamEvent || !m_hOnPurgeEvent || !m_hQuitEvent) goto ERROR_EXIT;
 
-    // スレッド開始
+    // スレッド開始(各スレッドは終了時に解放するモジュール参照を持つ)
+    if (!AddModuleRef()) goto ERROR_EXIT;
     m_hReadPipeThread = ::CreateThread(NULL, 0, ReadPipeThread, this, 0, NULL);
-    if (!m_hReadPipeThread) goto ERROR_EXIT;
+    if (!m_hReadPipeThread) {
+        ::FreeLibrary(g_hModule);
+        goto ERROR_EXIT;
+    }
 #ifdef EN_CTRL_PIPE
+    if (!AddModuleRef()) goto ERROR_EXIT;
     m_hCtrlPipeThread = ::CreateThread(NULL, 0, CtrlPipeThread, this, 0, NULL);
-    if (!m_hCtrlPipeThread) goto ERROR_EXIT;
+    if (!m_hCtrlPipeThread) {
+        ::FreeLibrary(g_hModule);
+        goto ERROR_EXIT;
+    }
     // 大抵休眠しているが、読み取り時は即応してほしい
     ::SetThreadPriority(m_hCtrlPipeThread, THREAD_PRIORITY_ABOVE_NORMAL);
 #endif
@@ -258,6 +278,8 @@ void CBonDriverPipe::ResetChannel()
             // スレッド強制終了
             ::OutputDebugString(TEXT("CBonDriverPipe::CloseTuner(): TerminateThread()\n"));
             ::TerminateThread(m_hCtrlPipeThread, 0);
+            // スレッドが解放できなかったモジュール参照
+            ::FreeLibrary(g_hModule);
         }
         ::CloseHandle(m_hCtrlPipeThread);
         m_hCtrlPipeThread = NULL;
@@ -268,6 +290,8 @@ void CBonDriverPipe::ResetChannel()
             // スレッド強制終了
             ::OutputDebugString(TEXT("CBonDriverPipe::CloseTuner(): TerminateThread()\n"));
             ::TerminateThread(m_hReadPipeThread, 0);
+            // スレッドが解放できなかったモジュール参照
+            ::FreeLibrary(g_hModule);
         }
         ::CloseHandle(m_hReadPipeThread);
         m_hReadPipeThread = NULL;
@@ -334,14 +358,11 @@ static bool WaitEvent(HANDLE hEvent, HANDLE hQuitEvent)
     return ::WaitForMultipleObjects(2, hWaits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1;
 }
 
-static bool WaitSleep(DWORD dwMilliseconds, HANDLE hQuitEvent)
-{
-    return ::WaitForSingleObject(hQuitEvent, dwMilliseconds) == WAIT_TIMEOUT;
-}
-
 DWORD WINAPI CBonDriverPipe::ReadPipeThread(LPVOID pParam)
 {
-    return static_cast<CBonDriverPipe*>(pParam)->ReadPipeMain();
+    DWORD dwRet = static_cast<CBonDriverPipe*>(pParam)->ReadPipeMain();
+    // SetChannel()で増やしたモジュール参照を解放して終了
+    ::FreeLibraryAndExitThread(g_hModule, dwRet);
 }
 
 // TSデータ読み取りパイプ用スレッド
@@ -389,7 +410,16 @@ DWORD CBonDriverPipe::ReadPipeMain()
             ::OutputDebugString(TEXT("CBonDriverPipe::*PipeMain(): Unexpected Error!\n"));
             goto EXIT;
         case WAITING:
-            if (!WaitSleep(SLEEP_ON_FULL + 500, m_hQuitEvent)) goto EXIT;
+            {
+                // パージされたら待機を打ち切る
+                HANDLE hWaits[2] = { m_hQuitEvent, m_hOnPurgeEvent };
+                DWORD dwRet = ::WaitForMultipleObjects(2, hWaits, FALSE, SLEEP_ON_FULL + 500);
+                if (dwRet == WAIT_OBJECT_0 + 1) {
+                    state = PURGING;
+                    break;
+                }
+                if (dwRet != WAIT_TIMEOUT) goto EXIT;
+            }
             state = READING;
             break;
         case READING:
@@ -516,7 +546,9 @@ EXIT:
 
 DWORD WINAPI CBonDriverPipe::CtrlPipeThread(LPVOID pParam)
 {
-    return static_cast<CBonDriverPipe*>(pParam)->CtrlPipeMain();
+    DWORD dwRet = static_cast<CBonDriverPipe*>(pParam)->CtrlPipeMain();
+    // SetChannel()で増やしたモジュール参照を解放して終了
+    ::FreeLibraryAndExitThread(g_hModule, dwRet);
 }
 
 // 制御パイプ用スレッド
