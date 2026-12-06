@@ -45,6 +45,15 @@ jobs:
           msbuild BonDriver_Pipe_src\BonDriver_Pipe.sln /m /nologo
           /p:Configuration=Release /p:Platform=x64
 
+      # The same tests as build.yml, so a tag is never released untested.
+      - name: Run reader tests
+        shell: pwsh
+        run: ./tests/run-mmts-reader.ps1
+
+      - name: Run sender tests
+        shell: pwsh
+        run: ./tests/run-ts-sender-short-read.ps1
+
       - name: Create release archive
         shell: pwsh
         run: |
