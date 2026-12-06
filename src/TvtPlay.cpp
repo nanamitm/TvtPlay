@@ -1727,8 +1727,10 @@ bool CTvtPlay::Open(LPCTSTR fileName, int offset, int stretchID)
         m_tsSender.Close();
         return false;
     }
-    if (m_threadPriority >= THREAD_PRIORITY_LOWEST &&
-        m_threadPriority <= THREAD_PRIORITY_HIGHEST) {
+    // TIME_CRITICALは設定ダイアログで選べ、TVTestのストリームスレッドの優先度にもそろえられるようにする
+    if ((m_threadPriority >= THREAD_PRIORITY_LOWEST &&
+         m_threadPriority <= THREAD_PRIORITY_HIGHEST) ||
+        m_threadPriority == THREAD_PRIORITY_TIME_CRITICAL) {
         ::SetThreadPriority(m_hThread, m_threadPriority);
     }
 
