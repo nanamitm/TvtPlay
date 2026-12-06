@@ -23,6 +23,8 @@ bool CChapterMap::CHAPTER::IsMatchPattern(LPCTSTR pattern, std::pair<size_t, siz
     bool fSuffix = patLen && pattern[patLen - 1] == TEXT('$');
     pattern += fPrefix;
     patLen -= fPrefix + fSuffix;
+    // 空のパターン(^や$だけのものも)はどのチャプターにも一致させない。設定で空欄にしたときに全チャプターが該当してしまうため
+    if (patLen == 0) return false;
     size_t len = _tcslen(&name[0]);
     if (len >= patLen) {
         for (size_t i = (fSuffix ? len - patLen : 0); i <= (fPrefix ? 0 : len - patLen); ++i) {
@@ -64,8 +66,10 @@ int CChapterMap::CHAPTER::MatchWildcardPattern(LPCTSTR pattern) const
 void CChapterMap::CHAPTER::SetPattern(LPCTSTR pattern, bool f)
 {
     std::pair<size_t, size_t> pos;
+    size_t patLen = _tcslen(pattern);
+    // 空のパターンは何にも一致しないので付け外しもしない("^$"で名前を消してしまわないように)
+    if (patLen - (pattern[0] == TEXT('^')) - (patLen && pattern[patLen - 1] == TEXT('$')) == 0) return;
     if (f && !IsMatchPattern(pattern)) {
-        size_t patLen = _tcslen(pattern);
         if (pattern[0] == TEXT('^')) {
             if (pattern[patLen - 1] == TEXT('$')) {
                 // 完全
@@ -298,12 +302,16 @@ bool CChapterMap::Sync()
     if (m_retryCount > 0) {
         if (!::PathFileExists(m_path)) {
             m_map.clear();
+            // 消されたなら、ここに新しく書いても失われる内容はない
+            m_fWritable = true;
             m_retryCount = 0;
             return true;
         }
         std::vector<WCHAR> cmd = ReadUtfFileToEnd(m_path, FILE_SHARE_READ);
         if (!cmd.empty()) {
-            InsertCommand(cmd.data());
+            // Open()と同じく、中身がチャプターコマンド仕様に従っている場合のみ書き込み可能にする
+            // (仕様外の内容に書き換えられたファイルを、次の編集で上書きしてしまわないように)
+            m_fWritable = InsertCommand(cmd.data());
             m_retryCount = 0;
             return true;
         }
