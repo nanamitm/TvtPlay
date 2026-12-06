@@ -223,7 +223,8 @@ void GetButtonList(HWND hDlg, TVTPLAY_SETTINGS &settings)
 void LoadIniItems(HWND hDlg, LPCTSTR iniFileName)
 {
     for (const INI_ITEM &item : INI_ITEMS) {
-        TCHAR value[MAX_PATH];
+        // OKで閉じると読んだ値をそのまま書き戻すので、読み込む側(MMTSは1024文字)より短く切り詰めない
+        TCHAR value[1024];
         ::GetPrivateProfileString(item.section, item.key, item.defaultValue, value, _countof(value), iniFileName);
         if (item.fCheck) {
             SetCheck(hDlg, item.id, _tcstol(value, nullptr, 10) != 0);
